@@ -1600,7 +1600,13 @@ unsafe fn public_window_callback_inner(
                         unsafe { ime_context.get_composing_text_and_cursor(lparam as u32) }
                     {
                         let mut w = userdata.window_state_lock();
-                        apply_windows_compstr_update(&mut w.ime_state, text, first, last, &mut events);
+                        apply_windows_compstr_update(
+                            &mut w.ime_state,
+                            text,
+                            first,
+                            last,
+                            &mut events,
+                        );
                     }
                 }
                 userdata.publish_ime_batch(window, events);
