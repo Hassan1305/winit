@@ -49,6 +49,10 @@ changelog entry.
 - On Wayland, add `ActiveEventLoopExtWayland::clipboard` and `platform::wayland::Clipboard`, which
   read and write text on the clipboard through winit's data device, so toolkits don't need to bind
   a second one.
+- On Wayland, add `platform::wayland::Clipboard::start_drag`, which starts a drag out of a window
+  from the pointer button held in it. The data is asked for when a program wants it.
+- On X11, add `WindowExtX11::release_pointer_grab`, which lets another connection grab the pointer
+  while a button is held, as a drag out of the window needs.
 - On Wayland, report two-finger touchpad `PinchGesture` and `RotationGesture` on compositors that
   support the pointer gestures protocol.
 
