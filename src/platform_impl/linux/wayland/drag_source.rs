@@ -946,8 +946,9 @@ mod tests {
         drop(fixture.take_request());
         assert!(read_all(unanswered).is_empty());
         // A type that was not offered is not passed on.
-        assert!(read_all(fixture.ask(&source, "text/plain")).is_empty());
-        assert!(fixture.take_ends().is_empty());
+        let refused = fixture.ask(&source, "text/plain");
+        assert!(fixture.events.lock().unwrap().is_empty());
+        assert!(read_all(refused).is_empty());
     }
 
     #[test]
@@ -956,8 +957,9 @@ mod tests {
         let source = fixture.started();
         let mut readers: Vec<_> =
             (0..MAX_LIVE_REQUESTS).map(|_| fixture.ask(&source, "image/png")).collect();
-        assert!(read_all(fixture.ask(&source, "image/png")).is_empty());
+        let refused = fixture.ask(&source, "image/png");
         assert_eq!(fixture.events.lock().unwrap().len(), MAX_LIVE_REQUESTS);
+        assert!(read_all(refused).is_empty());
 
         drop(fixture.take_request());
         readers.push(fixture.ask(&source, "image/png"));
