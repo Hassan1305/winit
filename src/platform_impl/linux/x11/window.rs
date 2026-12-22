@@ -118,7 +118,6 @@ pub struct UnownedWindow {
     screen_id: i32, // never changes
     skip_taskbar: bool,                 // never changes
     selected_cursor: Mutex<SelectedCursor>,
-    cursor_grabbed_mode: Mutex<CursorGrabMode>,
     #[allow(clippy::mutex_atomic)]
     cursor_visible: Mutex<bool>,
     ime_sender: Mutex<ImeSender>,
@@ -347,7 +346,6 @@ impl UnownedWindow {
             screen_id,
             skip_taskbar: window_attrs.platform_specific.x11.skip_taskbar,
             selected_cursor: Default::default(),
-            cursor_grabbed_mode: Mutex::new(CursorGrabMode::None),
             cursor_visible: Mutex::new(true),
             ime_sender: Mutex::new(event_loop.ime_sender.clone()),
             shared_state: SharedState::new(guessed_monitor, &window_attrs),
@@ -1549,8 +1547,9 @@ impl UnownedWindow {
             return Err(ExternalError::NotSupported(NotSupportedError::new()));
         }
 
-        let mut grabbed_lock = self.cursor_grabbed_mode.lock().unwrap();
-        if mode == *grabbed_lock {
+        let mut confining_window = self.xconn.confining_window.lock().unwrap();
+        let confined = *confining_window == Some(self.xwindow);
+        if confined == (mode == CursorGrabMode::Confined) {
             return Ok(());
         }
 
@@ -1560,7 +1559,7 @@ impl UnownedWindow {
             .xcb_connection()
             .ungrab_pointer(x11rb::CURRENT_TIME)
             .expect_then_ignore_error("Failed to call `xcb_ungrab_pointer`");
-        *grabbed_lock = CursorGrabMode::None;
+        *confining_window = None;
 
         let result = match mode {
             CursorGrabMode::None => self.xconn.flush_requests().map_err(|err| {
@@ -1616,11 +1615,30 @@ impl UnownedWindow {
             CursorGrabMode::Locked => return Ok(()),
         };
 
-        if result.is_ok() {
-            *grabbed_lock = mode;
+        if result.is_ok() && mode == CursorGrabMode::Confined {
+            *confining_window = Some(self.xwindow);
         }
 
         result
+    }
+
+    /// Ends every pointer grab of our connection, the implicit one of a held button included.
+    ///
+    /// The core request also ends a grab that began with an XInput2 button press: the server
+    /// keeps one grab for the pointer and compares only the client that holds it.
+    ///
+    /// `set_cursor_grab` doesn't do this when the cursor isn't confined. The reply is awaited,
+    /// since a grab that another connection asks for next could otherwise be handled first.
+    pub fn release_pointer_grab(&self) -> Result<(), ExternalError> {
+        let mut confining_window = self.xconn.confining_window.lock().unwrap();
+        self.xconn
+            .xcb_connection()
+            .ungrab_pointer(x11rb::CURRENT_TIME)
+            .map_err(X11Error::from)
+            .and_then(|cookie| cookie.check().map_err(X11Error::from))
+            .map_err(|err| ExternalError::Os(os_error!(OsError::XError(err.into()))))?;
+        *confining_window = None;
+        Ok(())
     }
 
     #[inline]
@@ -1746,7 +1764,7 @@ impl UnownedWindow {
 
         // we can't use `set_cursor_grab(false)` here because it doesn't run `XUngrabPointer`
         // if the cursor isn't currently grabbed
-        let mut grabbed_lock = self.cursor_grabbed_mode.lock().unwrap();
+        let mut confining_window = self.xconn.confining_window.lock().unwrap();
         self.xconn
             .xcb_connection()
             .ungrab_pointer(x11rb::CURRENT_TIME)
@@ -1757,7 +1775,7 @@ impl UnownedWindow {
         self.xconn.flush_requests().map_err(|err| {
             ExternalError::Os(os_error!(OsError::XError(X11Error::Xlib(err).into())))
         })?;
-        *grabbed_lock = CursorGrabMode::None;
+        *confining_window = None;
 
         // we keep the lock until we are done
         self.xconn
